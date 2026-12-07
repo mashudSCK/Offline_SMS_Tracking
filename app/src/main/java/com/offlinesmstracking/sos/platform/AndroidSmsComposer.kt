@@ -14,20 +14,29 @@ class AndroidSmsComposer(
 ) : SmsComposerHandoff {
 
     override fun openComposer(recipient: String, body: String): Boolean {
+        DebugLogger.w(TAG, "Falling back to external SMS composer (ACTION_SENDTO)")
         val intent = Intent(Intent.ACTION_SENDTO).apply {
             data = Uri.parse("smsto:${Uri.encode(recipient)}")
             putExtra("sms_body", body)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            if (intent.resolveActivity(context.packageManager) == null) {
+            val resolved = intent.resolveActivity(context.packageManager)
+            if (resolved == null) {
+                DebugLogger.w(TAG, "No SMS composer app resolved for ACTION_SENDTO")
                 false
             } else {
+                DebugLogger.d(TAG, "Launching SMS composer: ${resolved.packageName}")
                 context.startActivity(intent)
                 true
             }
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
+            DebugLogger.e(TAG, "SMS composer ActivityNotFoundException", e)
             false
         }
+    }
+
+    companion object {
+        private const val TAG = "AndroidSmsComposer"
     }
 }

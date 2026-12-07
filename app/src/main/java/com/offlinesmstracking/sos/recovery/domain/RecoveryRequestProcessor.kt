@@ -2,6 +2,7 @@ package com.offlinesmstracking.sos.recovery.domain
 
 import com.offlinesmstracking.sos.domain.LocationFallbackResolver
 import com.offlinesmstracking.sos.domain.LocationResolution
+import com.offlinesmstracking.sos.platform.DebugLogger
 import com.offlinesmstracking.sos.platform.SmsComposerHandoff
 import com.offlinesmstracking.sos.platform.SmsDispatcher
 import com.offlinesmstracking.sos.recovery.platform.RecoveryHistoryLog
@@ -121,8 +122,14 @@ class RequesterSessionController(
         if (targetNumber.isBlank() || cleanPin.isEmpty()) return false
 
         val commandBody = RecoveryProtocol.formatLocateCommand(cleanPin)
-        val sentAuto = smsDispatcher.hasSendSmsPermission() &&
-            smsDispatcher.sendTextSms(targetNumber, commandBody)
+        val hasPerm = smsDispatcher.hasSendSmsPermission()
+        DebugLogger.d("RequesterController", "sendLocateRequest: hasSendSmsPermission=$hasPerm")
+        val sentAuto = hasPerm && smsDispatcher.sendTextSms(targetNumber, commandBody)
+        if (!sentAuto) {
+            DebugLogger.w("RequesterController", "sendLocateRequest: auto SMS failed/denied, trying composer")
+        } else {
+            DebugLogger.d("RequesterController", "sendLocateRequest: auto SMS dispatched")
+        }
         val dispatched = sentAuto || smsComposer.openComposer(targetNumber, commandBody)
         if (!dispatched) return false
 

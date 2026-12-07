@@ -1,5 +1,6 @@
 package com.offlinesmstracking.sos.domain
 
+import com.offlinesmstracking.sos.platform.DebugLogger
 import com.offlinesmstracking.sos.platform.SmsComposerHandoff
 import com.offlinesmstracking.sos.platform.SmsDispatcher
 import com.offlinesmstracking.sos.platform.SosStorage
@@ -155,13 +156,19 @@ class SosStateHolder(
         )
 
         // Primary path: automatic SMS sending via SmsManager (no manual composer tap)
-        if (smsDispatcher.hasSendSmsPermission() && smsDispatcher.sendTextSms(recipient, body)) {
+        val hasPerm = smsDispatcher.hasSendSmsPermission()
+        DebugLogger.d(TAG, "dispatchOrFallback(kind=$kind, hasSendSmsPermission=$hasPerm)")
+        val sentAuto = hasPerm && smsDispatcher.sendTextSms(recipient, body)
+        if (sentAuto) {
+            DebugLogger.d(TAG, "dispatchOrFallback -> SmsSent (automatic)")
             _uiState.update { it.copy(status = SosStatus.SmsSent(message = prepared)) }
             return
         }
 
         // Fallback 1: default SMS composer when SEND_SMS is denied or unavailable
+        DebugLogger.w(TAG, "Automatic SMS not sent (hasPerm=$hasPerm); trying composer fallback")
         if (smsComposer.openComposer(recipient, body)) {
+            DebugLogger.w(TAG, "dispatchOrFallback -> MessagePrepared (composer opened)")
             _uiState.update {
                 it.copy(status = SosStatus.MessagePrepared(message = prepared, deliveryStatusUnknown = true))
             }
@@ -169,12 +176,14 @@ class SosStateHolder(
         }
 
         // Fallback 2: copyable message card
+        DebugLogger.e(TAG, "dispatchOrFallback -> ComposerUnavailable")
         _uiState.update {
             it.copy(status = SosStatus.ComposerUnavailable(recipient = recipient, body = body))
         }
     }
 
     companion object {
+        private const val TAG = "SosStateHolder"
         const val DEFAULT_COUNTDOWN_SECONDS: Int = 5
     }
 }

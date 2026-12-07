@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -61,6 +62,9 @@ fun SosScreen(
     onConfirmAccessibleSos: () -> Unit,
     onCancelSos: () -> Unit,
     onDismissStatus: () -> Unit,
+    hasSendSmsPermission: Boolean = true,
+    onRequestSmsPermission: () -> Unit = {},
+    onOpenAppInfo: () -> Unit = {},
 ) {
     var phoneInput by rememberSaveable(uiState.savedContact?.phoneNumber) {
         mutableStateOf(uiState.savedContact?.phoneNumber.orEmpty())
@@ -90,6 +94,52 @@ fun SosScreen(
                 text = "Automatically sends a plain-text SOS SMS to your trusted contact (falls back to your messaging app if SMS permission is denied). Works without Wi-Fi or mobile data.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+
+            if (!hasSendSmsPermission) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Automatic SMS is blocked (SEND_SMS not granted)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = "Without SMS permission, SOS opens your messaging app and requires tapping Send manually. On Android 13+ sideloaded APKs, tap 'Open App Info' -> 3-dot menu (top right) -> 'Allow restricted settings', then enable SMS permission.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onRequestSmsPermission,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp),
+                            ) {
+                                Text("Grant SMS")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppInfo,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp),
+                            ) {
+                                Text("Open App Info")
+                            }
+                        }
+                    }
+                }
+            }
 
             // Section 1: Primary SOS Contact Setup
             Card(modifier = Modifier.fillMaxWidth()) {

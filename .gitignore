@@ -1,0 +1,17 @@
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Local environment
+local.properties
+.gemini/
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+captures/
+*.hprof

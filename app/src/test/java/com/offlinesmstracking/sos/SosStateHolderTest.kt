@@ -41,7 +41,7 @@ class SosStateHolderTest {
     ) : SmsDispatcher {
         val sent = mutableListOf<Pair<String, String>>()
         override fun hasSendSmsPermission(): Boolean = permissionGranted
-        override fun sendTextSms(destinationAddress: String, message: String): Boolean {
+        override fun sendTextSms(destinationAddress: String, message: String, subscriptionId: Int?): Boolean {
             if (!permissionGranted) return false
             sent.add(destinationAddress to message)
             return shouldSucceed

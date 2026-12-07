@@ -63,10 +63,10 @@ class RecoveryRequestProcessorTest {
     }
 
     private class FakeSmsDispatcher : SmsDispatcher {
-        val sentMessages = mutableListOf<Pair<String, String>>()
+        val sentMessages = mutableListOf<Triple<String, String, Int?>>()
         override fun hasSendSmsPermission(): Boolean = true
-        override fun sendTextSms(phoneNumber: String, messageBody: String): Boolean {
-            sentMessages.add(phoneNumber to messageBody)
+        override fun sendTextSms(destinationAddress: String, message: String, subscriptionId: Int?): Boolean {
+            sentMessages.add(Triple(destinationAddress, message, subscriptionId))
             return true
         }
     }
@@ -101,10 +101,11 @@ class RecoveryRequestProcessorTest {
             clockMillis = { 1_700_000_005_000L },
         )
 
-        val handled = processor.handleIncomingRequest("+639631240966", "Check")
+        val handled = processor.handleIncomingRequest("+639631240966", "Check", subscriptionId = 2)
         assertTrue(handled)
         assertEquals(1, sms.sentMessages.size)
         assertEquals("6.6196473, 124.5972474", sms.sentMessages.first().second)
+        assertEquals(2, sms.sentMessages.first().third)
         assertEquals(1, history.items.size)
         assertEquals(LocationDirection.SENT, history.items.first().direction)
         assertEquals("jers", history.items.first().contactName)
@@ -132,6 +133,6 @@ class RecoveryRequestProcessorTest {
         )
 
         assertTrue(processor.handleIncomingRequest("+639640839946", "check"))
-        assertEquals("https://maps.google.com/?q=6.6196700,124.5972500", sms.sentMessages.first().second)
+        assertEquals("https://www.google.com/maps/search/?api=1&query=6.6196700,124.5972500", sms.sentMessages.first().second)
     }
 }

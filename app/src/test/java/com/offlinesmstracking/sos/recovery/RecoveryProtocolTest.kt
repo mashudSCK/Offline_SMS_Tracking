@@ -41,7 +41,7 @@ class RecoveryProtocolTest {
             LocationResolution.Fresh(fix),
             SmsResponseFormat.GOOGLE_MAPS_LINK,
         )
-        assertEquals("https://maps.google.com/?q=6.6196644,124.5972584", mapsReply)
+        assertEquals("https://www.google.com/maps/search/?api=1&query=6.6196644,124.5972584", mapsReply)
     }
 
     @Test
@@ -69,6 +69,11 @@ class RecoveryProtocolTest {
         assertNotNull(mapsLink)
         assertEquals(6.6196608, mapsLink!!.latitude, 0.0000001)
         assertEquals(124.5972662, mapsLink.longitude, 0.0000001)
+
+        val refMapsLink = RecoveryProtocol.parseCoordinates("https://www.google.com/maps/search/?api=1&query=6.6196608,124.5972662")
+        assertNotNull(refMapsLink)
+        assertEquals(6.6196608, refMapsLink!!.latitude, 0.0000001)
+        assertEquals(124.5972662, refMapsLink.longitude, 0.0000001)
 
         assertNull(RecoveryProtocol.parseCoordinates("Check"))
         assertNull(RecoveryProtocol.parseCoordinates("99.12345, 200.12345"))

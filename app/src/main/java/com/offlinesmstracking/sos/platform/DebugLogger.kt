@@ -30,6 +30,29 @@ object DebugLogger {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
+    @Volatile
+    private var prefs: android.content.SharedPreferences? = null
+
+    private const val PREFS_NAME = "debug_console_prefs"
+    private const val KEY_LINES = "console_lines"
+    private const val MAX_PERSISTED = 200
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        synchronized(lock) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            val saved = sp.getString(KEY_LINES, null)
+            if (!saved.isNullOrBlank() && entries.isEmpty()) {
+                saved.split("\n").filter { it.isNotBlank() }.takeLast(MAX_ENTRIES).forEach {
+                    entries.addLast(it)
+                }
+                _lines.value = entries.toList()
+            }
+        }
+    }
+
     private val timeFormat = ThreadLocal.withInitial {
         SimpleDateFormat("HH:mm:ss", Locale.US)
     }
@@ -54,6 +77,19 @@ object DebugLogger {
         synchronized(lock) {
             entries.clear()
             _lines.value = emptyList()
+            prefs?.edit()?.remove(KEY_LINES)?.apply()
+        }
+    }
+
+    fun recordCrashSync(threadName: String, throwable: Throwable) {
+        val topFrame = throwable.stackTrace.firstOrNull()?.toString() ?: "no-frame"
+        val timestamp = timeFormat.get()?.format(Date()) ?: "--:--:--"
+        val line = "[$timestamp] CRASH($threadName): ${throwable::class.java.simpleName}: ${throwable.message} @ $topFrame"
+        synchronized(lock) {
+            if (entries.size >= MAX_ENTRIES) entries.removeFirst()
+            entries.addLast(line)
+            _lines.value = entries.toList()
+            prefs?.edit()?.putString(KEY_LINES, entries.takeLast(MAX_PERSISTED).joinToString("\n"))?.commit()
         }
     }
 
@@ -81,6 +117,7 @@ object DebugLogger {
             }
             entries.addLast(line)
             _lines.value = entries.toList()
+            prefs?.edit()?.putString(KEY_LINES, entries.takeLast(MAX_PERSISTED).joinToString("\n"))?.apply()
         }
         try {
             Log.d(TAG, message)
@@ -104,6 +141,7 @@ object DebugLogger {
             }
             entries.addLast(line)
             _lines.value = entries.toList()
+            prefs?.edit()?.putString(KEY_LINES, entries.takeLast(MAX_PERSISTED).joinToString("\n"))?.apply()
         }
 
         try {

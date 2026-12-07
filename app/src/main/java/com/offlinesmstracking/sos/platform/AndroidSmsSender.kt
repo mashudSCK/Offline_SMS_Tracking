@@ -16,7 +16,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 interface SmsDispatcher {
     fun hasSendSmsPermission(): Boolean
-    fun sendTextSms(destinationAddress: String, message: String): Boolean
+    fun sendTextSms(
+        destinationAddress: String,
+        message: String,
+        subscriptionId: Int? = null,
+    ): Boolean
 }
 
 class AndroidSmsSender(
@@ -37,7 +41,11 @@ class AndroidSmsSender(
     }
 
     @Suppress("DEPRECATION")
-    override fun sendTextSms(destinationAddress: String, message: String): Boolean {
+    override fun sendTextSms(
+        destinationAddress: String,
+        message: String,
+        subscriptionId: Int?,
+    ): Boolean {
         if (!hasSendSmsPermission()) {
             DebugLogger.w(TAG, "sendTextSms aborted: SEND_SMS permission not granted")
             return false
@@ -45,7 +53,7 @@ class AndroidSmsSender(
 
         ensureSentReceiverRegistered(appContext)
 
-        val smsManager = resolveSmsManager()
+        val smsManager = resolveSmsManager(subscriptionId)
         if (smsManager == null) {
             DebugLogger.e(TAG, "sendTextSms failed: SmsManager is null")
             return false
@@ -77,8 +85,11 @@ class AndroidSmsSender(
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveSmsManager(): SmsManager? {
-        val defaultSubId = try {
+    private fun resolveSmsManager(preferredSubId: Int? = null): SmsManager? {
+        val validPreferred = preferredSubId?.takeIf {
+            it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0
+        }
+        val targetSubId = validPreferred ?: try {
             SmsManager.getDefaultSmsSubscriptionId()
         } catch (_: Throwable) {
             SubscriptionManager.INVALID_SUBSCRIPTION_ID
@@ -87,20 +98,20 @@ class AndroidSmsSender(
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val base = appContext.getSystemService(SmsManager::class.java)
             if (base != null &&
-                defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
-                base.subscriptionId != defaultSubId
+                targetSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                base.subscriptionId != targetSubId
             ) {
                 DebugLogger.d(
                     TAG,
-                    "Switching SmsManager from subId=${base.subscriptionId} to defaultSmsSubId=$defaultSubId",
+                    "Switching SmsManager from subId=${base.subscriptionId} to targetSubId=$targetSubId",
                 )
-                base.createForSubscriptionId(defaultSubId)
+                base.createForSubscriptionId(targetSubId)
             } else {
                 base ?: SmsManager.getDefault()
             }
         } else {
-            if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                SmsManager.getSmsManagerForSubscriptionId(defaultSubId)
+            if (targetSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                SmsManager.getSmsManagerForSubscriptionId(targetSubId)
             } else {
                 SmsManager.getDefault()
             }

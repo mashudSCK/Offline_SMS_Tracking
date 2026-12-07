@@ -14,7 +14,7 @@ object RecoveryProtocol {
     )
 
     private val mapsLinkRegex = Regex(
-        """https?://(?:www\.)?(?:maps\.google\.com|google\.com/maps)[^\s]*?(?:[?&]q=|@)(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)""",
+        """https?://(?:www\.)?(?:maps\.google\.com|google\.com/maps)[^\s]*?(?:[?&](?:query|q)=|@)(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -38,7 +38,7 @@ object RecoveryProtocol {
             SmsResponseFormat.RAW_GPS -> String.format(Locale.US, "%.7f, %.7f", fix.latitude, fix.longitude)
             SmsResponseFormat.GOOGLE_MAPS_LINK -> String.format(
                 Locale.US,
-                "https://maps.google.com/?q=%.7f,%.7f",
+                "https://www.google.com/maps/search/?api=1&query=%.7f,%.7f",
                 fix.latitude,
                 fix.longitude,
             )

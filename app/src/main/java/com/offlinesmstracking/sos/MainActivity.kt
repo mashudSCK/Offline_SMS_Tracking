@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugLogger.init(applicationContext)
+        installCrashLoggerOnce()
         configureOsmdroid()
         refreshDiagnostics()
         diagnosticsState.value?.let { diag ->
@@ -255,6 +257,20 @@ class MainActivity : ComponentActivity() {
         recoveryViewModel.refreshAll()
     }
 
+    private fun installCrashLoggerOnce() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                DebugLogger.recordCrashSync(thread.name, throwable)
+            } catch (_: Throwable) {
+                // ignore
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
     private fun configureOsmdroid() {
         val config = Configuration.getInstance()
         config.userAgentValue = packageName
@@ -364,5 +380,8 @@ class MainActivity : ComponentActivity() {
         private const val TAB_WHITELIST = 1
         private const val TAB_HISTORY = 2
         private const val TAB_PERMISSIONS = 3
+
+        @Volatile
+        private var crashHandlerInstalled = false
     }
 }

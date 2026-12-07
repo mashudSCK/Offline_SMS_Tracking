@@ -21,7 +21,11 @@ class RecoveryRequestProcessor(
     private val maxLocationWaitMillis: Long = DEFAULT_MAX_LOCATION_WAIT_MILLIS,
 ) {
 
-    suspend fun handleIncomingRequest(senderNumber: String, rawBody: String): Boolean {
+    suspend fun handleIncomingRequest(
+        senderNumber: String,
+        rawBody: String,
+        subscriptionId: Int? = null,
+    ): Boolean {
         when (val outcome = validator.validateAndReserve(senderNumber, rawBody)) {
             is ValidationOutcome.Rejected -> {
                 val detail = when (outcome.reason) {
@@ -43,7 +47,7 @@ class RecoveryRequestProcessor(
 
                 val format = authStore.getConfig().responseFormat
                 val replyBody = RecoveryProtocol.formatReply(resolution, format)
-                val sent = smsDispatcher.sendTextSms(outcome.senderNumber, replyBody)
+                val sent = smsDispatcher.sendTextSms(outcome.senderNumber, replyBody, subscriptionId)
 
                 val resolvedFix: LocationFix? = when (resolution) {
                     is LocationResolution.Fresh -> resolution.fix
@@ -81,6 +85,6 @@ class RecoveryRequestProcessor(
     }
 
     companion object {
-        const val DEFAULT_MAX_LOCATION_WAIT_MILLIS: Long = 20_000L
+        const val DEFAULT_MAX_LOCATION_WAIT_MILLIS: Long = 8_000L
     }
 }

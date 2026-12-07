@@ -3,17 +3,25 @@ package com.offlinesmstracking.sos
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,11 +34,17 @@ import androidx.core.app.ActivityCompat
 import com.offlinesmstracking.sos.platform.DebugLogger
 import com.offlinesmstracking.sos.platform.DeviceDiagnostics
 import com.offlinesmstracking.sos.platform.DiagnosticsCollector
-import com.offlinesmstracking.sos.recovery.ui.RecoveryScreen
+import com.offlinesmstracking.sos.recovery.ui.ContactDetailScreen
+import com.offlinesmstracking.sos.recovery.ui.HistoryScreen
+import com.offlinesmstracking.sos.recovery.ui.PermissionsScreen
 import com.offlinesmstracking.sos.recovery.ui.RecoveryViewModel
-import com.offlinesmstracking.sos.ui.ConsoleScreen
+import com.offlinesmstracking.sos.recovery.ui.WhitelistScreen
 import com.offlinesmstracking.sos.ui.SosScreen
 import com.offlinesmstracking.sos.ui.SosViewModel
+import com.offlinesmstracking.sos.ui.theme.AppColors
+import com.offlinesmstracking.sos.ui.theme.OfflineSmsTrackingTheme
+import org.osmdroid.config.Configuration
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -45,72 +59,105 @@ class MainActivity : ComponentActivity() {
     ) { results ->
         logPermissionResults("SOS", results)
         refreshDiagnostics()
-        // Proceed whether granted or denied (falls back to Location unavailable / SMS composer)
         val action = pendingSosAction
         pendingSosAction = null
         action?.invoke()
     }
 
-    private val recoveryPermissionsLauncher = registerForActivityResult(
+    private val multiPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
-        logPermissionResults("Recovery", results)
+        logPermissionResults("Permissions", results)
         refreshDiagnostics()
     }
 
-    private val smsOnlyPermissionLauncher = registerForActivityResult(
+    private val singlePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.SEND_SMS,
-        )
-        DebugLogger.d(TAG, "SEND_SMS direct request result: granted=$granted, shouldShowRationale=$rationale")
+        DebugLogger.event("Permission prompt result: granted=$granted")
         refreshDiagnostics()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureOsmdroid()
         refreshDiagnostics()
         diagnosticsState.value?.let { diag ->
-            DebugLogger.d(TAG, "App started: SDK=${diag.sdkInt}, installer=${diag.installerPackage}, sendSms=${diag.sendSmsGranted}, appOp=${diag.sendSmsAppOpMode}, subId=${diag.defaultSmsSubId}")
+            DebugLogger.event(
+                "App started (SDK ${diag.sdkInt}, SMS=${diag.sendSmsGranted && diag.receiveSmsGranted}, FineLoc=${diag.fineLocationGranted}, BgLoc=${diag.backgroundLocationGranted})",
+            )
         }
 
         setContent {
-            MaterialTheme {
-                var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+            OfflineSmsTrackingTheme {
+                var selectedTab by rememberSaveable { mutableIntStateOf(TAB_WHITELIST) }
                 val sosUiState by sosViewModel.uiState.collectAsState()
                 val recoveryUiState by recoveryViewModel.uiState.collectAsState()
                 val logLines by DebugLogger.lines.collectAsState()
                 val diagnostics = diagnosticsState.value ?: DiagnosticsCollector.collect(this)
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    TabRow(selectedTabIndex = selectedTab) {
-                        Tab(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            text = { Text("SOS") },
-                        )
-                        Tab(
-                            selected = selectedTab == 1,
-                            onClick = {
-                                selectedTab = 1
-                                recoveryViewModel.refreshHistory()
-                            },
-                            text = { Text("Find My Phone") },
-                        )
-                        Tab(
-                            selected = selectedTab == 2,
-                            onClick = {
-                                selectedTab = 2
-                                refreshDiagnostics()
-                            },
-                            text = { Text("Console") },
-                        )
-                    }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = AppColors.Background,
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = AppColors.NavBarBackground,
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = AppColors.PrimaryText,
+                                selectedTextColor = AppColors.PrimaryText,
+                                indicatorColor = AppColors.NavIndicator,
+                                unselectedIconColor = AppColors.SecondaryText,
+                                unselectedTextColor = AppColors.SecondaryText,
+                            )
+
+                            NavigationBarItem(
+                                selected = selectedTab == TAB_SOS,
+                                onClick = { selectedTab = TAB_SOS },
+                                icon = { Icon(Icons.Default.Warning, contentDescription = "SOS") },
+                                label = { Text("SOS") },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == TAB_WHITELIST,
+                                onClick = {
+                                    if (selectedTab == TAB_WHITELIST) {
+                                        recoveryViewModel.clearSelectedContact()
+                                    }
+                                    selectedTab = TAB_WHITELIST
+                                    recoveryViewModel.refreshAll()
+                                },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "Whitelist") },
+                                label = { Text("Whitelist") },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == TAB_HISTORY,
+                                onClick = {
+                                    selectedTab = TAB_HISTORY
+                                    recoveryViewModel.refreshAll()
+                                },
+                                icon = { Icon(Icons.Default.LocationOn, contentDescription = "History") },
+                                label = { Text("History") },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == TAB_PERMISSIONS,
+                                onClick = {
+                                    selectedTab = TAB_PERMISSIONS
+                                    refreshDiagnostics()
+                                },
+                                icon = { Icon(Icons.Default.Info, contentDescription = "Permissions") },
+                                label = { Text("Permissions") },
+                                colors = navColors,
+                            )
+                        }
+                    },
+                ) { innerPadding ->
+                    val contentModifier = Modifier.padding(innerPadding)
 
                     when (selectedTab) {
-                        0 -> {
+                        TAB_SOS -> {
                             SosScreen(
                                 uiState = sosUiState,
                                 onSaveContact = sosViewModel::saveContact,
@@ -128,49 +175,72 @@ class MainActivity : ComponentActivity() {
                                 onCancelSos = sosViewModel::cancelSos,
                                 onDismissStatus = sosViewModel::dismissStatus,
                                 hasSendSmsPermission = diagnostics.sendSmsGranted,
-                                onRequestSmsPermission = ::requestSmsPermissionDirectly,
+                                onRequestSmsPermission = ::requestSmsPermissions,
                                 onOpenAppInfo = ::openAppInfoSettings,
+                                modifier = contentModifier,
                             )
                         }
-                        1 -> {
-                            RecoveryScreen(
-                                uiState = recoveryUiState,
-                                onToggleEnabled = { enabled ->
-                                    if (enabled) {
-                                        recoveryPermissionsLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.RECEIVE_SMS,
-                                                Manifest.permission.SEND_SMS,
-                                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                                            ),
-                                        )
-                                    }
-                                    recoveryViewModel.setEnabled(enabled)
+
+                        TAB_WHITELIST -> {
+                            val selectedContact = recoveryUiState.selectedContact
+                            if (selectedContact != null) {
+                                ContactDetailScreen(
+                                    contact = selectedContact,
+                                    latestLocation = recoveryUiState.selectedContactLocation,
+                                    statusNotice = recoveryUiState.statusNotice,
+                                    errorMessage = recoveryUiState.errorMessage,
+                                    onBack = recoveryViewModel::clearSelectedContact,
+                                    onRequestLocation = {
+                                        recoveryViewModel.requestLocationForContact(selectedContact)
+                                    },
+                                    onOpenStreetView = ::openGoogleStreetView,
+                                    modifier = contentModifier,
+                                )
+                            } else {
+                                WhitelistScreen(
+                                    contacts = recoveryUiState.config.whitelist,
+                                    errorMessage = recoveryUiState.errorMessage,
+                                    onAddContact = recoveryViewModel::addWhitelistContact,
+                                    onRemoveContact = recoveryViewModel::removeWhitelistContact,
+                                    onSelectContact = recoveryViewModel::selectContact,
+                                    onClearError = recoveryViewModel::clearNotices,
+                                    modifier = contentModifier,
+                                )
+                            }
+                        }
+
+                        TAB_HISTORY -> {
+                            HistoryScreen(
+                                entries = recoveryUiState.history,
+                                onSelectEntry = { entry ->
+                                    recoveryViewModel.selectContactFromHistory(entry)
+                                    selectedTab = TAB_WHITELIST
                                 },
-                                onSavePin = recoveryViewModel::savePin,
-                                onAddWhitelist = recoveryViewModel::addWhitelistContact,
-                                onRemoveWhitelist = recoveryViewModel::removeWhitelistContact,
-                                onDisableAndClearAll = recoveryViewModel::disableAndClearAll,
-                                onLocateLostPhone = { target, pin ->
-                                    recoveryViewModel.locateLostPhone(target, pin)
-                                },
-                                onRefreshHistory = recoveryViewModel::refreshHistory,
+                                modifier = contentModifier,
                             )
                         }
+
                         else -> {
-                            ConsoleScreen(
+                            PermissionsScreen(
                                 diagnostics = diagnostics,
+                                responseFormat = recoveryUiState.config.responseFormat,
+                                isFetchingCurrentLocation = recoveryUiState.isFetchingCurrentLocation,
+                                currentLocationSummary = recoveryUiState.currentLocationSummary,
                                 logLines = logLines,
-                                onRefreshDiagnostics = {
-                                    refreshDiagnostics()
-                                    diagnosticsState.value?.let { d ->
-                                        DebugLogger.d(TAG, "Refreshed diagnostics: sendSms=${d.sendSmsGranted}, appOp=${d.sendSmsAppOpMode}, subId=${d.defaultSmsSubId}")
+                                onRequestSmsPermissions = ::requestSmsPermissions,
+                                onRequestFineLocation = ::requestFineLocationPermission,
+                                onRequestBackgroundLocation = ::requestBackgroundLocationPermission,
+                                onOpenAppInfo = ::openAppInfoSettings,
+                                onGetCurrentLocation = {
+                                    if (!diagnostics.fineLocationGranted) {
+                                        requestFineLocationPermission()
+                                    } else {
+                                        recoveryViewModel.fetchCurrentLocation()
                                     }
                                 },
-                                onRequestSmsPermission = ::requestSmsPermissionDirectly,
-                                onOpenAppInfo = ::openAppInfoSettings,
+                                onSelectResponseFormat = recoveryViewModel::setResponseFormat,
                                 onClearLogs = DebugLogger::clear,
+                                modifier = contentModifier,
                             )
                         }
                     }
@@ -182,23 +252,74 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshDiagnostics()
+        recoveryViewModel.refreshAll()
+    }
+
+    private fun configureOsmdroid() {
+        val config = Configuration.getInstance()
+        config.userAgentValue = packageName
+        val tileCache = File(cacheDir, "osmdroid")
+        config.osmdroidBasePath = tileCache
+        config.osmdroidTileCache = File(tileCache, "tiles")
     }
 
     private fun refreshDiagnostics() {
         diagnosticsState.value = DiagnosticsCollector.collect(this)
     }
 
-    private fun requestSmsPermissionDirectly() {
-        val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
-            this,
-            Manifest.permission.SEND_SMS,
+    private fun requestSmsPermissions() {
+        multiPermissionsLauncher.launch(
+            arrayOf(
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.SEND_SMS,
+            ),
         )
-        DebugLogger.d(TAG, "Launching SEND_SMS permission prompt (shouldShowRationale=$rationale)")
-        smsOnlyPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+    }
+
+    private fun requestFineLocationPermission() {
+        multiPermissionsLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+        )
+    }
+
+    private fun requestBackgroundLocationPermission() {
+        val diag = DiagnosticsCollector.collect(this)
+        if (!diag.fineLocationGranted) {
+            requestFineLocationPermission()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            singlePermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
+    private fun openGoogleStreetView(latitude: Double, longitude: Double) {
+        val streetViewUri = Uri.parse("google.streetview:cbll=$latitude,$longitude")
+        val streetViewIntent = Intent(Intent.ACTION_VIEW, streetViewUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        val fallbackUri = Uri.parse(
+            "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$latitude,$longitude",
+        )
+        val launched = runCatching {
+            if (streetViewIntent.resolveActivity(packageManager) != null) {
+                startActivity(streetViewIntent)
+            } else {
+                startActivity(Intent(Intent.ACTION_VIEW, fallbackUri))
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!launched) {
+            DebugLogger.event("Could not open Google Street View for $latitude, $longitude")
+        }
     }
 
     private fun openAppInfoSettings() {
-        DebugLogger.d(TAG, "Opening Android App Info settings for package=$packageName")
+        DebugLogger.event("Opening Android App Info settings")
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", packageName, null)
         }
@@ -208,7 +329,6 @@ class MainActivity : ComponentActivity() {
     private fun requestSosPermissionsThen(action: () -> Unit) {
         val hasLoc = sosViewModel.hasLocationPermission()
         val hasSms = sosViewModel.hasSendSmsPermission()
-        DebugLogger.d(TAG, "requestSosPermissionsThen: hasLoc=$hasLoc, hasSendSms=$hasSms")
         if (hasLoc && hasSms) {
             action()
         } else {
@@ -227,20 +347,22 @@ class MainActivity : ComponentActivity() {
         val summary = results.entries.joinToString(", ") { (k, v) ->
             "${k.substringAfterLast('.')}=$v"
         }
-        DebugLogger.d(TAG, "$flow permission results: $summary")
+        DebugLogger.event("$flow permissions: $summary")
         if (results[Manifest.permission.SEND_SMS] == false) {
             val rationale = ActivityCompat.shouldShowRequestPermissionRationale(
                 this,
                 Manifest.permission.SEND_SMS,
             )
-            DebugLogger.w(
-                TAG,
-                "SEND_SMS denied (shouldShowRationale=$rationale). If sideloaded on Android 13+, enable 'Allow restricted settings' in App Info.",
+            DebugLogger.event(
+                "SEND_SMS denied (rationale=$rationale). On Android 13+ sideloads, enable 'Allow restricted settings' in App Info.",
             )
         }
     }
 
     companion object {
-        private const val TAG = "MainActivity"
+        private const val TAB_SOS = 0
+        private const val TAB_WHITELIST = 1
+        private const val TAB_HISTORY = 2
+        private const val TAB_PERMISSIONS = 3
     }
 }

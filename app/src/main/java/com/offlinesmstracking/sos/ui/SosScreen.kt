@@ -65,6 +65,7 @@ fun SosScreen(
     hasSendSmsPermission: Boolean = true,
     onRequestSmsPermission: () -> Unit = {},
     onOpenAppInfo: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     var phoneInput by rememberSaveable(uiState.savedContact?.phoneNumber) {
         mutableStateOf(uiState.savedContact?.phoneNumber.orEmpty())
@@ -76,7 +77,10 @@ fun SosScreen(
     val isCountingOrFinalizing = uiState.status is SosStatus.CountingDown ||
         uiState.status is SosStatus.FinalizingLocation
 
-    Scaffold { innerPadding ->
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()

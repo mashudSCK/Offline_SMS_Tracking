@@ -4,203 +4,134 @@ import com.offlinesmstracking.sos.domain.LocationFallbackResolver
 import com.offlinesmstracking.sos.domain.LocationFetcher
 import com.offlinesmstracking.sos.domain.LocationFix
 import com.offlinesmstracking.sos.domain.PrimarySosContact
-import com.offlinesmstracking.sos.platform.SmsComposerHandoff
 import com.offlinesmstracking.sos.platform.SmsDispatcher
 import com.offlinesmstracking.sos.platform.SosStorage
+import com.offlinesmstracking.sos.recovery.domain.LocationDirection
+import com.offlinesmstracking.sos.recovery.domain.LocationHistoryEntry
 import com.offlinesmstracking.sos.recovery.domain.RecoveryConfig
-import com.offlinesmstracking.sos.recovery.domain.RecoveryHistoryEntry
+import com.offlinesmstracking.sos.recovery.domain.RecoveryProtocol
 import com.offlinesmstracking.sos.recovery.domain.RecoveryRequestProcessor
 import com.offlinesmstracking.sos.recovery.domain.RecoveryRequestValidator
-import com.offlinesmstracking.sos.recovery.domain.ReplyLocationState
-import com.offlinesmstracking.sos.recovery.domain.RequesterSessionController
-import com.offlinesmstracking.sos.recovery.domain.RequesterWaitState
+import com.offlinesmstracking.sos.recovery.domain.SmsResponseFormat
 import com.offlinesmstracking.sos.recovery.domain.WhitelistedContact
+import com.offlinesmstracking.sos.recovery.platform.LocationHistoryLog
 import com.offlinesmstracking.sos.recovery.platform.RecoveryAuthStore
-import com.offlinesmstracking.sos.recovery.platform.RecoveryHistoryLog
 import com.offlinesmstracking.sos.recovery.platform.ReplayReservationResult
 import com.offlinesmstracking.sos.recovery.platform.ReplayReservationStore
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
-import java.time.ZoneOffset
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class RecoveryRequestProcessorTest {
 
     private class FakeAuthStore(
-        private var currentConfig: RecoveryConfig = RecoveryConfig(
-            enabled = true,
-            whitelist = listOf(WhitelistedContact("+639171112222", "Mom")),
-            hasPin = true,
-            updatedAtMillis = 1L,
-        ),
-        private var pinValue: String? = "4829",
+        private var config: RecoveryConfig,
     ) : RecoveryAuthStore {
-        override fun getConfig(): RecoveryConfig = currentConfig
-        override fun getPin(): String? = pinValue
-        override fun setEnabled(enabled: Boolean, nowMillis: Long) { currentConfig = currentConfig.copy(enabled = enabled) }
-        override fun savePin(pin: String, nowMillis: Long) { pinValue = pin; currentConfig = currentConfig.copy(hasPin = true) }
+        override fun getConfig(): RecoveryConfig = config
         override fun addWhitelistContact(contact: WhitelistedContact, nowMillis: Long) {
-            currentConfig = currentConfig.copy(whitelist = currentConfig.whitelist + contact)
+            config = config.copy(whitelist = config.whitelist + contact)
         }
         override fun removeWhitelistContact(phoneNumber: String, nowMillis: Long) {
-            currentConfig = currentConfig.copy(whitelist = currentConfig.whitelist.filterNot { it.phoneNumber == phoneNumber })
+            config = config.copy(whitelist = config.whitelist.filterNot { RecoveryProtocol.numbersMatch(it.phoneNumber, phoneNumber) })
         }
-        override fun disableAndClearAll(nowMillis: Long) {
-            pinValue = null
-            currentConfig = RecoveryConfig(enabled = false)
+        override fun setResponseFormat(format: SmsResponseFormat, nowMillis: Long) {
+            config = config.copy(responseFormat = format)
         }
-    }
-
-    private class AlwaysReserveStore : ReplayReservationStore {
-        override fun tryReserveSender(senderKey: String, nowMillis: Long, rateLimitCooldownMillis: Long): ReplayReservationResult {
-            return ReplayReservationResult.RESERVED
+        override fun findContactByNumber(phoneNumber: String): WhitelistedContact? {
+            return config.whitelist.firstOrNull { RecoveryProtocol.numbersMatch(it.phoneNumber, phoneNumber) }
         }
     }
 
-    private class FakeSosStorage(private var savedFix: LocationFix? = null) : SosStorage {
+    private class FakeReplayStore : ReplayReservationStore {
+        override fun tryReserveSender(senderKey: String, nowMillis: Long, rateLimitCooldownMillis: Long) =
+            ReplayReservationResult.RESERVED
+    }
+
+    private class FakeStorage : SosStorage {
+        private var fix: LocationFix? = null
         override fun getContact(): PrimarySosContact? = null
         override fun saveContact(contact: PrimarySosContact) = Unit
-        override fun getLastKnownFix(): LocationFix? = savedFix
-        override fun saveLastKnownFix(fix: LocationFix) { savedFix = fix }
+        override fun getLastKnownFix(): LocationFix? = fix
+        override fun saveLastKnownFix(fix: LocationFix) { this.fix = fix }
     }
 
-    private class FakeLocationFetcher(
-        private val permissionGranted: Boolean = true,
-        private val freshFix: LocationFix? = null,
-        private val onRequest: () -> Unit = {},
-    ) : LocationFetcher {
-        var calls = 0
-        override fun hasLocationPermission(): Boolean = permissionGranted
+    private class FakeLocationFetcher(private val fresh: LocationFix?) : LocationFetcher {
+        override fun hasLocationPermission(): Boolean = true
         override fun isLocationEnabled(): Boolean = true
-        override suspend fun requestFreshFix(timeoutMillis: Long): LocationFix? {
-            calls++
-            onRequest()
-            return freshFix
-        }
+        override suspend fun requestFreshFix(timeoutMillis: Long): LocationFix? = fresh
     }
 
-    private class FakeSmsDispatcher(private val granted: Boolean = true) : SmsDispatcher {
-        val sent = mutableListOf<Pair<String, String>>()
-        override fun hasSendSmsPermission(): Boolean = granted
-        override fun sendTextSms(destinationAddress: String, message: String): Boolean {
-            if (!granted) return false
-            sent.add(destinationAddress to message)
+    private class FakeSmsDispatcher : SmsDispatcher {
+        val sentMessages = mutableListOf<Pair<String, String>>()
+        override fun hasSendSmsPermission(): Boolean = true
+        override fun sendTextSms(phoneNumber: String, messageBody: String): Boolean {
+            sentMessages.add(phoneNumber to messageBody)
             return true
         }
     }
 
-    private class FakeComposer : SmsComposerHandoff {
-        val opened = mutableListOf<Pair<String, String>>()
-        override fun openComposer(recipient: String, body: String): Boolean {
-            opened.add(recipient to body)
-            return true
-        }
-    }
-
-    private class FakeHistory : RecoveryHistoryLog {
-        private val items = mutableListOf<RecoveryHistoryEntry>()
-        override fun append(entry: RecoveryHistoryEntry) { items.add(0, entry) }
-        override fun getEntries(): List<RecoveryHistoryEntry> = items.toList()
+    private class FakeHistoryLog : LocationHistoryLog {
+        val items = mutableListOf<LocationHistoryEntry>()
+        override fun append(entry: LocationHistoryEntry) { items.add(0, entry) }
+        override fun getEntries(): List<LocationHistoryEntry> = items.toList()
+        override fun getLatestForContact(phoneNumber: String, direction: LocationDirection?): LocationHistoryEntry? =
+            items.firstOrNull { RecoveryProtocol.numbersMatch(it.phoneNumber, phoneNumber) }
         override fun clear() { items.clear() }
     }
 
     @Test
-    fun repliesWithFreshLastKnownAndUnavailableToWhitelistedSender() = runTest {
-        val nowMillis = Instant.parse("2026-12-07T02:45:00Z").toEpochMilli()
-        val oldFixMillis = Instant.parse("2026-12-07T01:30:00Z").toEpochMilli()
-        val sender = FakeSmsDispatcher()
-
-        val freshFix = LocationFix(14.59951, 120.98422, fixTimeMillis = nowMillis - 5_000L, accuracyMeters = 10f)
-        val pFresh = RecoveryRequestProcessor(
-            validator = RecoveryRequestValidator(FakeAuthStore(), AlwaysReserveStore(), clockMillis = { nowMillis }),
-            locationResolver = LocationFallbackResolver(FakeSosStorage(), FakeLocationFetcher(freshFix = freshFix), clockMillis = { nowMillis }),
-            smsDispatcher = sender,
-            historyLog = FakeHistory(),
-            clockMillis = { nowMillis },
-            zoneId = ZoneOffset.ofHours(8),
+    fun `check command replies with raw coordinates and logs Sent entry`() = runTest {
+        val auth = FakeAuthStore(
+            RecoveryConfig(
+                whitelist = listOf(WhitelistedContact("09631240966", "jers")),
+                responseFormat = SmsResponseFormat.RAW_GPS,
+            ),
         )
-        pFresh.handleIncomingRequest("+639171112222", "LOCATE 4829")
-        assertTrue(sender.sent.last().second.contains("FINDMYPHONE: Location: 14.59951, 120.98422"))
+        val sms = FakeSmsDispatcher()
+        val history = FakeHistoryLog()
+        val fix = LocationFix(6.6196473, 124.5972474, 1_700_000_000_000L, 100f)
 
-        val savedFix = LocationFix(14.59951, 120.98422, fixTimeMillis = oldFixMillis, accuracyMeters = 15f)
-        val pLast = RecoveryRequestProcessor(
-            validator = RecoveryRequestValidator(FakeAuthStore(), AlwaysReserveStore(), clockMillis = { nowMillis }),
-            locationResolver = LocationFallbackResolver(FakeSosStorage(savedFix), FakeLocationFetcher(freshFix = null), clockMillis = { nowMillis }),
-            smsDispatcher = sender,
-            historyLog = FakeHistory(),
-            clockMillis = { nowMillis },
-            zoneId = ZoneOffset.ofHours(8),
-        )
-        pLast.handleIncomingRequest("+639171112222", "LOCATE 4829")
-        assertTrue(sender.sent.last().second.contains("Last known location:"))
-        assertTrue(sender.sent.last().second.contains("2026-12-07 09:30 +08:00"))
-
-        val pUnavail = RecoveryRequestProcessor(
-            validator = RecoveryRequestValidator(FakeAuthStore(), AlwaysReserveStore(), clockMillis = { nowMillis }),
-            locationResolver = LocationFallbackResolver(FakeSosStorage(null), FakeLocationFetcher(permissionGranted = false), clockMillis = { nowMillis }),
-            smsDispatcher = sender,
-            historyLog = FakeHistory(),
-            clockMillis = { nowMillis },
-            zoneId = ZoneOffset.ofHours(8),
-        )
-        pUnavail.handleIncomingRequest("+639171112222", "LOCATE 4829")
-        assertEquals("FINDMYPHONE: Location unavailable.", sender.sent.last().second)
-    }
-
-    @Test
-    fun preSendDisableRecheckBlocksReplyAndRejectedRequestSkipsLocation() = runTest {
-        val authStore = FakeAuthStore()
-        val sender = FakeSmsDispatcher()
-        val fetcher = FakeLocationFetcher(
-            freshFix = LocationFix(14.5, 120.9, 1_000L, 10f),
-            onRequest = { authStore.disableAndClearAll(2_000L) },
-        )
         val processor = RecoveryRequestProcessor(
-            validator = RecoveryRequestValidator(authStore, AlwaysReserveStore(), clockMillis = { 1_000L }),
-            locationResolver = LocationFallbackResolver(FakeSosStorage(), fetcher, clockMillis = { 1_000L }),
-            smsDispatcher = sender,
-            historyLog = FakeHistory(),
-            clockMillis = { 1_000L },
+            authStore = auth,
+            validator = RecoveryRequestValidator(auth, FakeReplayStore()),
+            locationResolver = LocationFallbackResolver(FakeStorage(), FakeLocationFetcher(fix)),
+            smsDispatcher = sms,
+            historyLog = history,
+            clockMillis = { 1_700_000_005_000L },
         )
 
-        processor.handleIncomingRequest("+639171112222", "LOCATE 4829")
-        assertEquals(0, sender.sent.size)
-
-        val callsBefore = fetcher.calls
-        processor.handleIncomingRequest("+639171112222", "LOCATE 4829")
-        assertEquals(callsBefore, fetcher.calls)
-        assertEquals(0, sender.sent.size)
+        val handled = processor.handleIncomingRequest("+639631240966", "Check")
+        assertTrue(handled)
+        assertEquals(1, sms.sentMessages.size)
+        assertEquals("6.6196473, 124.5972474", sms.sentMessages.first().second)
+        assertEquals(1, history.items.size)
+        assertEquals(LocationDirection.SENT, history.items.first().direction)
+        assertEquals("jers", history.items.first().contactName)
+        assertEquals(100, history.items.first().accuracyMeters)
     }
 
     @Test
-    fun requesterSendsLocateCommandShowsNoReplyYetAndReceivesReply() = runTest {
-        val sender = FakeSmsDispatcher(granted = true)
-        val composer = FakeComposer()
-        val controller = RequesterSessionController(
-            scope = this,
-            smsDispatcher = sender,
-            smsComposer = composer,
-            clockMillis = { 1_000_000L },
-            waitWindowSeconds = 90,
+    fun `check command respects Google Maps link response format`() = runTest {
+        val auth = FakeAuthStore(
+            RecoveryConfig(
+                whitelist = listOf(WhitelistedContact("09640839946", "Mashud TNT")),
+                responseFormat = SmsResponseFormat.GOOGLE_MAPS_LINK,
+            ),
+        )
+        val sms = FakeSmsDispatcher()
+        val history = FakeHistoryLog()
+        val fix = LocationFix(6.6196700, 124.5972500, 1_700_000_000_000L, 15f)
+
+        val processor = RecoveryRequestProcessor(
+            authStore = auth,
+            validator = RecoveryRequestValidator(auth, FakeReplayStore()),
+            locationResolver = LocationFallbackResolver(FakeStorage(), FakeLocationFetcher(fix)),
+            smsDispatcher = sms,
+            historyLog = history,
         )
 
-        assertTrue(controller.sendLocateRequest("+639175556666", "4829"))
-        assertEquals(1, sender.sent.size)
-        assertEquals("LOCATE 4829", sender.sent.first().second)
-        assertTrue(controller.waitState.value is RequesterWaitState.Waiting)
-
-        advanceTimeBy(91_000L)
-        advanceUntilIdle()
-        assertTrue(controller.waitState.value is RequesterWaitState.NoReplyYet)
-
-        assertTrue(controller.onIncomingReply("09175556666", "FINDMYPHONE: Location unavailable."))
-        val received = controller.waitState.value as RequesterWaitState.ReplyReceived
-        assertEquals(ReplyLocationState.UNAVAILABLE, received.reply.state)
+        assertTrue(processor.handleIncomingRequest("+639640839946", "check"))
+        assertEquals("https://maps.google.com/?q=6.6196700,124.5972500", sms.sentMessages.first().second)
     }
 }

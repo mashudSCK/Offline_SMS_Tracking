@@ -29,10 +29,12 @@ class RecoveryReplyWorker(
         val validator = RecoveryRequestValidator(authStore, replayStore)
         val locationResolver = LocationFallbackResolver(sosStorage, locationFetcher)
         val processor = RecoveryRequestProcessor(
+            authStore = authStore,
             validator = validator,
             locationResolver = locationResolver,
             smsDispatcher = smsSender,
             historyLog = historyStore,
+            onHistoryUpdated = { LocationHistoryBus.notifyUpdated() },
         )
 
         processor.handleIncomingRequest(sender, body)

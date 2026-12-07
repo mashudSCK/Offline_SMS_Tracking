@@ -3,47 +3,81 @@ package com.offlinesmstracking.sos.recovery
 import com.offlinesmstracking.sos.domain.LocationFix
 import com.offlinesmstracking.sos.domain.LocationResolution
 import com.offlinesmstracking.sos.recovery.domain.RecoveryProtocol
-import com.offlinesmstracking.sos.recovery.domain.ReplyLocationState
+import com.offlinesmstracking.sos.recovery.domain.SmsResponseFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
-import java.time.ZoneOffset
 
 class RecoveryProtocolTest {
 
-    private val manilaZone = ZoneOffset.ofHours(8)
-
     @Test
-    fun parsesLocateCommandCaseInsensitivelyAndIgnoresOrdinarySms() {
-        assertEquals("4829", RecoveryProtocol.parseLocateCommand("LOCATE 4829")?.pin)
-        assertEquals("mySecret99", RecoveryProtocol.parseLocateCommand("  locate   mySecret99  ")?.pin)
-        assertNull(RecoveryProtocol.parseLocateCommand("LOCATE"))
-        assertNull(RecoveryProtocol.parseLocateCommand("LOCATE   "))
-        assertNull(RecoveryProtocol.parseLocateCommand("Where are you?"))
+    fun `isCheckCommand accepts case-insensitive check with whitespace`() {
+        assertTrue(RecoveryProtocol.isCheckCommand("check"))
+        assertTrue(RecoveryProtocol.isCheckCommand("Check"))
+        assertTrue(RecoveryProtocol.isCheckCommand("  CHECK  "))
+        assertFalse(RecoveryProtocol.isCheckCommand("check now"))
+        assertFalse(RecoveryProtocol.isCheckCommand("hello"))
+        assertFalse(RecoveryProtocol.isCheckCommand(""))
     }
 
     @Test
-    fun formatsAndParsesHumanReadableRepliesForAllThreeOutcomes() {
-        val fixTime = Instant.parse("2026-12-07T02:45:00Z").toEpochMilli()
-        val fix = LocationFix(14.59951, 120.98422, fixTimeMillis = fixTime, accuracyMeters = 12f)
+    fun `formatReply outputs raw lat lng matching reference SMS thread`() {
+        val fix = LocationFix(
+            latitude = 6.6196644,
+            longitude = 124.5972584,
+            fixTimeMillis = 1_700_000_000_000L,
+            accuracyMeters = 12f,
+        )
+        val rawReply = RecoveryProtocol.formatReply(
+            LocationResolution.Fresh(fix),
+            SmsResponseFormat.RAW_GPS,
+        )
+        assertEquals("6.6196644, 124.5972584", rawReply)
 
-        val freshText = RecoveryProtocol.formatReply(LocationResolution.Fresh(fix), manilaZone)
-        assertTrue(freshText.startsWith("FINDMYPHONE: Location: 14.59951, 120.98422 (±12m) at 2026-12-07 10:45 +08:00"))
-        assertEquals(ReplyLocationState.FRESH, RecoveryProtocol.parseReply(freshText)?.state)
+        val mapsReply = RecoveryProtocol.formatReply(
+            LocationResolution.Fresh(fix),
+            SmsResponseFormat.GOOGLE_MAPS_LINK,
+        )
+        assertEquals("https://maps.google.com/?q=6.6196644,124.5972584", mapsReply)
+    }
 
-        val lastText = RecoveryProtocol.formatReply(LocationResolution.LastKnown(fix), manilaZone)
-        assertTrue(lastText.contains("Last known location:"))
-        assertTrue(lastText.contains("2026-12-07 10:45 +08:00"))
-        assertEquals(ReplyLocationState.LAST_KNOWN, RecoveryProtocol.parseReply(lastText)?.state)
+    @Test
+    fun `formatReply returns fallback when location is unavailable`() {
+        val reply = RecoveryProtocol.formatReply(
+            LocationResolution.Unavailable,
+            SmsResponseFormat.RAW_GPS,
+        )
+        assertEquals("Location unavailable.", reply)
+    }
 
-        val unavailText = RecoveryProtocol.formatReply(LocationResolution.Unavailable, manilaZone)
-        assertEquals("FINDMYPHONE: Location unavailable.", unavailText)
-        assertEquals(ReplyLocationState.UNAVAILABLE, RecoveryProtocol.parseReply(unavailText)?.state)
+    @Test
+    fun `parseCoordinates parses raw coordinates and Google Maps links`() {
+        val raw = RecoveryProtocol.parseCoordinates("6.6196608, 124.5972662")
+        assertNotNull(raw)
+        assertEquals(6.6196608, raw!!.latitude, 0.0000001)
+        assertEquals(124.5972662, raw.longitude, 0.0000001)
 
-        assertNotNull(RecoveryProtocol.parseReply(freshText))
-        assertNull(RecoveryProtocol.parseReply("SOS: I need help. Location unavailable."))
+        val prefixed = RecoveryProtocol.parseCoordinates("GPS TRACKER: 6.61967, 124.59725")
+        assertNotNull(prefixed)
+        assertEquals(6.61967, prefixed!!.latitude, 0.00001)
+        assertEquals(124.59725, prefixed.longitude, 0.00001)
+
+        val mapsLink = RecoveryProtocol.parseCoordinates("https://maps.google.com/?q=6.6196608,124.5972662")
+        assertNotNull(mapsLink)
+        assertEquals(6.6196608, mapsLink!!.latitude, 0.0000001)
+        assertEquals(124.5972662, mapsLink.longitude, 0.0000001)
+
+        assertNull(RecoveryProtocol.parseCoordinates("Check"))
+        assertNull(RecoveryProtocol.parseCoordinates("99.12345, 200.12345"))
+    }
+
+    @Test
+    fun `numbersMatch matches local PH and E164 formats`() {
+        assertTrue(RecoveryProtocol.numbersMatch("09640839946", "+639640839946"))
+        assertTrue(RecoveryProtocol.numbersMatch("+63 964 083 9946", "0964-083-9946"))
+        assertFalse(RecoveryProtocol.numbersMatch("09640839946", "09631240966"))
     }
 }

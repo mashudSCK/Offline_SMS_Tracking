@@ -8,24 +8,21 @@ import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
-import com.offlinesmstracking.sos.recovery.domain.HistoryStage
-import com.offlinesmstracking.sos.recovery.domain.RecoveryHistoryEntry
+import com.offlinesmstracking.sos.platform.DebugLogger
+import com.offlinesmstracking.sos.recovery.domain.LocationDirection
+import com.offlinesmstracking.sos.recovery.domain.LocationHistoryEntry
 import com.offlinesmstracking.sos.recovery.domain.RecoveryProtocol
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.util.UUID
 
-data class IncomingRecoveryReply(
-    val senderNumber: String,
-    val rawBody: String,
-)
+object LocationHistoryBus {
+    private val _updates = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    val updates: SharedFlow<Unit> = _updates.asSharedFlow()
 
-object RecoveryReplyBus {
-    private val _incomingReplies = MutableSharedFlow<IncomingRecoveryReply>(extraBufferCapacity = 8)
-    val incomingReplies: SharedFlow<IncomingRecoveryReply> = _incomingReplies.asSharedFlow()
-
-    fun emitReply(senderNumber: String, rawBody: String) {
-        _incomingReplies.tryEmit(IncomingRecoveryReply(senderNumber, rawBody))
+    fun notifyUpdated() {
+        _updates.tryEmit(Unit)
     }
 }
 
@@ -36,25 +33,47 @@ class RecoverySmsReceiver : BroadcastReceiver() {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
 
+        DebugLogger.event("SMS broadcast received")
+
         val sender = messages.first().originatingAddress.orEmpty()
         val fullBody = messages.joinToString(separator = "") { it.messageBody.orEmpty() }.trim()
 
-        if (RecoveryProtocol.parseReply(fullBody) != null) {
-            RecoveryReplyBus.emitReply(sender, fullBody)
+        val authStore = RecoveryKeystoreStore(context)
+        val matchedContact = authStore.findContactByNumber(sender)
+
+        // 1. Incoming location reply (raw lat, lng or Google Maps link) from a whitelisted contact
+        val parsedCoords = RecoveryProtocol.parseCoordinates(fullBody)
+        if (parsedCoords != null && matchedContact != null) {
+            val historyStore = RecoveryHistoryStore(context)
+            historyStore.append(
+                LocationHistoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    phoneNumber = sender,
+                    contactName = matchedContact.label,
+                    direction = LocationDirection.RECEIVED,
+                    latitude = parsedCoords.latitude,
+                    longitude = parsedCoords.longitude,
+                    accuracyMeters = parsedCoords.accuracyMeters,
+                    timestampMillis = System.currentTimeMillis(),
+                ),
+            )
+            DebugLogger.event(
+                "Received location from ${matchedContact.label ?: sender}: ${parsedCoords.latitude}, ${parsedCoords.longitude}",
+            )
+            LocationHistoryBus.notifyUpdated()
             return
         }
 
-        if (RecoveryProtocol.parseLocateCommand(fullBody) == null) return
+        // 2. Incoming `check` location request command
+        if (!RecoveryProtocol.isCheckCommand(fullBody)) {
+            DebugLogger.event("Ignored SMS from $sender: command was not check")
+            return
+        }
 
-        RecoveryHistoryStore(context).append(
-            RecoveryHistoryEntry(
-                timestampMillis = System.currentTimeMillis(),
-                accepted = false,
-                stage = HistoryStage.SMS_RECEIVED,
-                reason = "EnqueuedWorker",
-                replyDispatched = false,
-            ),
-        )
+        if (matchedContact == null) {
+            DebugLogger.event("Ignored check from $sender: sender not in whitelist")
+            return
+        }
 
         val work = OneTimeWorkRequestBuilder<RecoveryReplyWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)

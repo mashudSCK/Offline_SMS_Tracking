@@ -12,25 +12,12 @@ class RecoveryRequestValidator(
 ) {
 
     fun validateAndReserve(senderNumber: String, rawBody: String): ValidationOutcome {
-        val command = RecoveryProtocol.parseLocateCommand(rawBody)
-            ?: return ValidationOutcome.Rejected(RejectionReason.NOT_LOCATE_COMMAND)
-
-        val config = authStore.getConfig()
-        val storedPin = authStore.getPin()
-        if (!config.isReadyToRespond || storedPin.isNullOrBlank()) {
-            return ValidationOutcome.Rejected(RejectionReason.DISABLED_OR_NO_PIN)
+        if (!RecoveryProtocol.isCheckCommand(rawBody)) {
+            return ValidationOutcome.Rejected(RejectionReason.NOT_CHECK_COMMAND)
         }
 
-        val isWhitelisted = config.whitelist.any { contact ->
-            RecoveryProtocol.numbersMatch(senderNumber, contact.phoneNumber)
-        }
-        if (!isWhitelisted) {
-            return ValidationOutcome.Rejected(RejectionReason.NOT_WHITELISTED)
-        }
-
-        if (!RecoveryProtocol.constantTimeEquals(command.pin, storedPin)) {
-            return ValidationOutcome.Rejected(RejectionReason.INVALID_PIN)
-        }
+        val matchedContact = authStore.findContactByNumber(senderNumber)
+            ?: return ValidationOutcome.Rejected(RejectionReason.NOT_WHITELISTED)
 
         val senderKey = RecoveryProtocol.senderKey(senderNumber)
         val reservation = replayStore.tryReserveSender(
@@ -42,16 +29,17 @@ class RecoveryRequestValidator(
             return ValidationOutcome.Rejected(RejectionReason.RATE_LIMITED)
         }
 
-        return ValidationOutcome.Accepted(senderNumber = senderNumber)
+        return ValidationOutcome.Accepted(
+            senderNumber = senderNumber,
+            contactName = matchedContact.label,
+        )
     }
 
     fun isStillAuthorized(senderNumber: String): Boolean {
-        val config = authStore.getConfig()
-        if (!config.isReadyToRespond || authStore.getPin().isNullOrBlank()) return false
-        return config.whitelist.any { RecoveryProtocol.numbersMatch(senderNumber, it.phoneNumber) }
+        return authStore.findContactByNumber(senderNumber) != null
     }
 
     companion object {
-        const val DEFAULT_RATE_LIMIT_COOLDOWN_MILLIS: Long = 120_000L // 2 minutes per whitelisted sender
+        const val DEFAULT_RATE_LIMIT_COOLDOWN_MILLIS: Long = 15_000L // 15 seconds anti-loop cooldown
     }
 }

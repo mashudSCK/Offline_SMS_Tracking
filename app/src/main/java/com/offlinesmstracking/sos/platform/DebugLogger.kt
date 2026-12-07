@@ -31,7 +31,11 @@ object DebugLogger {
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
     private val timeFormat = ThreadLocal.withInitial {
-        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+        SimpleDateFormat("HH:mm:ss", Locale.US)
+    }
+
+    fun event(message: String) {
+        appendEvent(message)
     }
 
     fun d(component: String, message: String) {
@@ -68,6 +72,23 @@ object DebugLogger {
         }
     }
 
+    private fun appendEvent(message: String) {
+        val timestamp = timeFormat.get()?.format(Date()) ?: "--:--:--"
+        val line = "[$timestamp] $message"
+        synchronized(lock) {
+            if (entries.size >= MAX_ENTRIES) {
+                entries.removeFirst()
+            }
+            entries.addLast(line)
+            _lines.value = entries.toList()
+        }
+        try {
+            Log.d(TAG, message)
+        } catch (_: Throwable) {
+            // Safe no-op in JVM unit tests
+        }
+    }
+
     private fun append(level: String, component: String, message: String, throwable: Throwable?) {
         val timestamp = timeFormat.get()?.format(Date()) ?: "--:--:--"
         val suffix = if (throwable != null) {
@@ -75,7 +96,7 @@ object DebugLogger {
         } else {
             ""
         }
-        val line = "$timestamp [$level/$component] $message$suffix"
+        val line = "[$timestamp] $message$suffix"
 
         synchronized(lock) {
             if (entries.size >= MAX_ENTRIES) {
@@ -107,6 +128,7 @@ data class DeviceDiagnostics(
     val receiveSmsGranted: Boolean,
     val fineLocationGranted: Boolean,
     val coarseLocationGranted: Boolean,
+    val backgroundLocationGranted: Boolean,
     val sendSmsAppOpMode: String,
     val defaultSmsSubId: Int,
 ) {
@@ -115,7 +137,7 @@ data class DeviceDiagnostics(
         appendLine("Installer: $installerPackage")
         appendLine("SEND_SMS: ${if (sendSmsGranted) "GRANTED" else "DENIED"} (AppOp: $sendSmsAppOpMode)")
         appendLine("RECEIVE_SMS: ${if (receiveSmsGranted) "GRANTED" else "DENIED"}")
-        appendLine("LOCATION: fine=${if (fineLocationGranted) "GRANTED" else "DENIED"}, coarse=${if (coarseLocationGranted) "GRANTED" else "DENIED"}")
+        appendLine("LOCATION: fine=${if (fineLocationGranted) "GRANTED" else "DENIED"}, coarse=${if (coarseLocationGranted) "GRANTED" else "DENIED"}, bg=${if (backgroundLocationGranted) "GRANTED" else "DENIED"}")
         append("Default SMS SubID: $defaultSmsSubId")
     }
 }
@@ -138,6 +160,14 @@ object DiagnosticsCollector {
             context,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
+        val backgroundGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            fineGranted || coarseGranted
+        }
 
         val installer = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -189,6 +219,7 @@ object DiagnosticsCollector {
             receiveSmsGranted = receiveSmsGranted,
             fineLocationGranted = fineGranted,
             coarseLocationGranted = coarseGranted,
+            backgroundLocationGranted = backgroundGranted,
             sendSmsAppOpMode = appOpMode,
             defaultSmsSubId = defaultSubId,
         )

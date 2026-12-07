@@ -2,71 +2,64 @@ package com.offlinesmstracking.sos.recovery.domain
 
 import com.offlinesmstracking.sos.domain.LocationFix
 import com.offlinesmstracking.sos.domain.LocationResolution
-import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.roundToInt
 
 object RecoveryProtocol {
 
-    private const val COMMAND_KEYWORD = "LOCATE"
-    private const val REPLY_PREFIX = "FINDMYPHONE:"
+    const val COMMAND_CHECK = "Check"
 
-    private val timestampFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX", Locale.US)
+    private val rawCoordsRegex = Regex(
+        """^\s*(?:(?:GPS\s*TRACKER|Location)\s*:?\s*)?(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    fun formatLocateCommand(pin: String): String = "$COMMAND_KEYWORD ${pin.trim()}"
+    private val mapsLinkRegex = Regex(
+        """https?://(?:www\.)?(?:maps\.google\.com|google\.com/maps)[^\s]*?(?:[?&]q=|@)(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    fun parseLocateCommand(rawMessage: String): LocateCommand? {
-        val trimmed = rawMessage.trim()
-        val parts = trimmed.split(Regex("\\s+"), limit = 2)
-        if (parts.size != 2) return null
-        if (!parts[0].equals(COMMAND_KEYWORD, ignoreCase = true)) return null
-        val pin = parts[1].trim()
-        if (pin.isEmpty()) return null
-        return LocateCommand(pin = pin)
+    fun isCheckCommand(rawMessage: String): Boolean {
+        return rawMessage.trim().equals("check", ignoreCase = true)
     }
 
     fun formatReply(
         resolution: LocationResolution,
-        zoneId: ZoneId = ZoneId.systemDefault(),
+        format: SmsResponseFormat = SmsResponseFormat.RAW_GPS,
     ): String {
-        return when (resolution) {
-            is LocationResolution.Fresh -> {
-                val coords = formatCoords(resolution.fix)
-                val accuracy = formatAccuracy(resolution.fix.accuracyMeters)
-                val time = formatTime(resolution.fix.fixTimeMillis, zoneId)
-                "$REPLY_PREFIX Location: $coords$accuracy at $time"
-            }
-            is LocationResolution.LastKnown -> {
-                val coords = formatCoords(resolution.fix)
-                val accuracy = formatAccuracy(resolution.fix.accuracyMeters)
-                val time = formatTime(resolution.fix.fixTimeMillis, zoneId)
-                "$REPLY_PREFIX Last known location: $coords$accuracy at $time"
-            }
-            LocationResolution.Unavailable -> {
-                "$REPLY_PREFIX Location unavailable."
-            }
+        val fix: LocationFix? = when (resolution) {
+            is LocationResolution.Fresh -> resolution.fix
+            is LocationResolution.LastKnown -> resolution.fix
+            LocationResolution.Unavailable -> null
+        }
+        if (fix == null) {
+            return "Location unavailable."
+        }
+        return when (format) {
+            SmsResponseFormat.RAW_GPS -> String.format(Locale.US, "%.7f, %.7f", fix.latitude, fix.longitude)
+            SmsResponseFormat.GOOGLE_MAPS_LINK -> String.format(
+                Locale.US,
+                "https://maps.google.com/?q=%.7f,%.7f",
+                fix.latitude,
+                fix.longitude,
+            )
         }
     }
 
-    fun parseReply(rawMessage: String): ParsedLocationReply? {
+    fun parseCoordinates(rawMessage: String): ParsedCoordinates? {
         val trimmed = rawMessage.trim()
-        if (!trimmed.startsWith(REPLY_PREFIX, ignoreCase = true)) return null
-        val body = trimmed.substring(REPLY_PREFIX.length).trim()
-        val state = when {
-            body.startsWith("Location unavailable", ignoreCase = true) -> ReplyLocationState.UNAVAILABLE
-            body.startsWith("Last known location:", ignoreCase = true) -> ReplyLocationState.LAST_KNOWN
-            body.startsWith("Location:", ignoreCase = true) -> ReplyLocationState.FRESH
-            else -> return null
-        }
-        return ParsedLocationReply(state = state, rawMessage = trimmed)
-    }
+        if (trimmed.isEmpty()) return null
 
-    fun constantTimeEquals(a: String, b: String): Boolean {
-        return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+        val match = rawCoordsRegex.find(trimmed) ?: mapsLinkRegex.find(trimmed) ?: return null
+        val lat = match.groupValues[1].toDoubleOrNull() ?: return null
+        val lng = match.groupValues[2].toDoubleOrNull() ?: return null
+        if (!isValidCoordinate(lat, lng)) return null
+
+        return ParsedCoordinates(
+            latitude = lat,
+            longitude = lng,
+            accuracyMeters = 0,
+            rawMessage = trimmed,
+        )
     }
 
     fun numbersMatch(a: String, b: String): Boolean {
@@ -83,16 +76,7 @@ object RecoveryProtocol {
         return if (digits.length >= 10) digits.takeLast(10) else digits
     }
 
-    private fun formatCoords(fix: LocationFix): String {
-        return String.format(Locale.US, "%.5f, %.5f", fix.latitude, fix.longitude)
-    }
-
-    private fun formatAccuracy(accuracyMeters: Float?): String {
-        val positive = accuracyMeters?.takeIf { it > 0f && it.isFinite() } ?: return ""
-        return " (±${positive.roundToInt()}m)"
-    }
-
-    private fun formatTime(epochMillis: Long, zoneId: ZoneId): String {
-        return Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(timestampFormatter)
+    private fun isValidCoordinate(lat: Double, lng: Double): Boolean {
+        return lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0
     }
 }

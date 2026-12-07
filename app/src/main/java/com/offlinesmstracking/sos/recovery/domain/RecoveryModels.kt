@@ -1,22 +1,22 @@
 package com.offlinesmstracking.sos.recovery.domain
 
-import com.offlinesmstracking.sos.domain.LocationFix
+data class WhitelistedContact(
+    val phoneNumber: String,
+    val label: String? = null,
+)
 
 data class RecoveryConfig(
     val enabled: Boolean = false,
-    val pairedPhoneNumber: String? = null,
-    val pairedDeviceLabel: String? = null,
-    val pairedAtMillis: Long? = null,
-    val revokedAtMillis: Long? = null,
+    val whitelist: List<WhitelistedContact> = emptyList(),
+    val hasPin: Boolean = false,
+    val updatedAtMillis: Long? = null,
 ) {
-    val isPairedAndEnabled: Boolean
-        get() = enabled && !pairedPhoneNumber.isNullOrBlank()
+    val isReadyToRespond: Boolean
+        get() = enabled && hasPin && whitelist.isNotEmpty()
 }
 
-data class RecoveryRequest(
-    val requestId: String,
-    val createdAtEpochSec: Long,
-    val authTagHex: String,
+data class LocateCommand(
+    val pin: String,
 )
 
 enum class ReplyLocationState {
@@ -25,31 +25,25 @@ enum class ReplyLocationState {
     UNAVAILABLE,
 }
 
-data class RecoveryReply(
-    val requestId: String,
-    val locationState: ReplyLocationState,
-    val fix: LocationFix? = null,
-    val authTagHex: String,
+data class ParsedLocationReply(
+    val state: ReplyLocationState,
+    val rawMessage: String,
 )
 
 enum class RejectionReason {
-    NOT_RECOVERY_MESSAGE,
-    DISABLED_OR_REVOKED,
-    UNPAIRED_SENDER,
-    TAMPERED_AUTH,
-    EXPIRED,
-    REPLAY_DUPLICATE,
+    NOT_LOCATE_COMMAND,
+    DISABLED_OR_NO_PIN,
+    NOT_WHITELISTED,
+    INVALID_PIN,
     RATE_LIMITED,
 }
 
 sealed interface ValidationOutcome {
     data class Accepted(
-        val request: RecoveryRequest,
-        val remainingExpiryMillis: Long,
+        val senderNumber: String,
     ) : ValidationOutcome
 
     data class Rejected(
-        val requestId: String?,
         val reason: RejectionReason,
     ) : ValidationOutcome
 }
@@ -60,12 +54,11 @@ enum class HistoryStage {
     LOCATION_RESOLVED,
     REPLY_SENT,
     REJECTED,
-    REVOKED,
+    DISABLED,
 }
 
 data class RecoveryHistoryEntry(
     val timestampMillis: Long,
-    val requestId: String?,
     val accepted: Boolean,
     val stage: HistoryStage,
     val reason: String,
@@ -75,14 +68,15 @@ data class RecoveryHistoryEntry(
 sealed interface RequesterWaitState {
     data object Idle : RequesterWaitState
     data class Waiting(
-        val requestId: String,
+        val targetNumber: String,
         val secondsRemaining: Int,
+        val sentAutomatically: Boolean,
     ) : RequesterWaitState
     data class ReplyReceived(
-        val reply: RecoveryReply,
+        val reply: ParsedLocationReply,
         val receivedAtMillis: Long,
     ) : RequesterWaitState
     data class NoReplyYet(
-        val requestId: String,
+        val targetNumber: String,
     ) : RequesterWaitState
 }

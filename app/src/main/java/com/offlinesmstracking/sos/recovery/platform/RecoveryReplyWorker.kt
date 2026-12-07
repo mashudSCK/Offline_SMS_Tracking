@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.offlinesmstracking.sos.domain.LocationFallbackResolver
 import com.offlinesmstracking.sos.platform.AndroidLocationFetcher
+import com.offlinesmstracking.sos.platform.AndroidSmsSender
 import com.offlinesmstracking.sos.platform.SosPreferences
 import com.offlinesmstracking.sos.recovery.domain.RecoveryRequestProcessor
 import com.offlinesmstracking.sos.recovery.domain.RecoveryRequestValidator
@@ -23,12 +24,11 @@ class RecoveryReplyWorker(
         val historyStore = RecoveryHistoryStore(applicationContext)
         val sosStorage = SosPreferences(applicationContext)
         val locationFetcher = AndroidLocationFetcher(applicationContext)
-        val smsSender = RecoverySmsSender(applicationContext)
+        val smsSender = AndroidSmsSender(applicationContext)
 
         val validator = RecoveryRequestValidator(authStore, replayStore)
         val locationResolver = LocationFallbackResolver(sosStorage, locationFetcher)
         val processor = RecoveryRequestProcessor(
-            authStore = authStore,
             validator = validator,
             locationResolver = locationResolver,
             smsDispatcher = smsSender,

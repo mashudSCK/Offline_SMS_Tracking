@@ -37,6 +37,9 @@ sealed interface SosStatus {
     data object ConfirmingAccessible : SosStatus
     data class CountingDown(val secondsRemaining: Int) : SosStatus
     data object FinalizingLocation : SosStatus
+    data class SmsSent(
+        val message: PreparedSosMessage,
+    ) : SosStatus
     data class MessagePrepared(
         val message: PreparedSosMessage,
         val deliveryStatusUnknown: Boolean = true,

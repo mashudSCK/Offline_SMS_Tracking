@@ -8,6 +8,7 @@ import com.offlinesmstracking.sos.domain.SosStateHolder
 import com.offlinesmstracking.sos.domain.SosUiState
 import com.offlinesmstracking.sos.platform.AndroidLocationFetcher
 import com.offlinesmstracking.sos.platform.AndroidSmsComposer
+import com.offlinesmstracking.sos.platform.AndroidSmsSender
 import com.offlinesmstracking.sos.platform.SosPreferences
 import kotlinx.coroutines.flow.StateFlow
 
@@ -15,6 +16,7 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storage = SosPreferences(application)
     private val locationFetcher = AndroidLocationFetcher(application)
+    private val smsSender = AndroidSmsSender(application)
     private val smsComposer = AndroidSmsComposer(application)
     private val locationResolver = LocationFallbackResolver(storage, locationFetcher)
 
@@ -22,12 +24,15 @@ class SosViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         storage = storage,
         locationResolver = locationResolver,
+        smsDispatcher = smsSender,
         smsComposer = smsComposer,
     )
 
     val uiState: StateFlow<SosUiState> = stateHolder.uiState
 
     fun hasLocationPermission(): Boolean = locationFetcher.hasLocationPermission()
+
+    fun hasSendSmsPermission(): Boolean = smsSender.hasSendSmsPermission()
 
     fun saveContact(rawPhoneNumber: String, rawDisplayName: String? = null) {
         stateHolder.saveContact(rawPhoneNumber, rawDisplayName)

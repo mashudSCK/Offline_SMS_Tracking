@@ -87,7 +87,7 @@ fun SosScreen(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Prepares a plain-text SOS for your trusted contact in Android's default messaging app. Requires cellular SMS service; works without Wi-Fi or mobile data.",
+                text = "Automatically sends a plain-text SOS SMS to your trusted contact (falls back to your messaging app if SMS permission is denied). Works without Wi-Fi or mobile data.",
                 style = MaterialTheme.typography.bodyMedium,
             )
 
@@ -146,9 +146,9 @@ fun SosScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Prepare clearly labeled test SMS message" },
+                            .semantics { contentDescription = "Send clearly labeled test SMS message" },
                     ) {
-                        Text("Prepare Test Message")
+                        Text("Send Test Message")
                     }
                 }
             }
@@ -169,6 +169,46 @@ fun SosScreen(
 
             // Section 3: Status / Fallback Feedback
             when (val status = uiState.status) {
+                is SosStatus.SmsSent -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .padding(16.dp)
+                                .semantics { liveRegion = LiveRegionMode.Assertive },
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val title = if (status.message.kind == com.offlinesmstracking.sos.domain.MessageKind.TEST) {
+                                "Test SMS sent"
+                            } else {
+                                "SOS sent via SMS"
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                text = status.message.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            OutlinedButton(
+                                onClick = onDismissStatus,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Dismiss SMS sent notice" },
+                            ) {
+                                Text("OK")
+                            }
+                        }
+                    }
+                }
                 is SosStatus.MessagePrepared -> {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -253,7 +293,7 @@ fun SosScreen(
             title = { Text("Start SOS countdown?") },
             text = {
                 Text(
-                    "This starts a 5-second cancellable countdown and prepares an SOS SMS for your primary contact. You will still tap Send in your messaging app.",
+                    "This starts a 5-second cancellable countdown and automatically sends an SOS SMS to your primary contact (or opens your messaging app if SMS permission is denied).",
                 )
             },
             confirmButton = {

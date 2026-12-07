@@ -1,6 +1,7 @@
 package com.offlinesmstracking.sos.domain
 
 import com.offlinesmstracking.sos.platform.SmsComposerHandoff
+import com.offlinesmstracking.sos.platform.SmsDispatcher
 import com.offlinesmstracking.sos.platform.SosStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ class SosStateHolder(
     private val scope: CoroutineScope,
     private val storage: SosStorage,
     private val locationResolver: LocationFallbackResolver,
+    private val smsDispatcher: SmsDispatcher,
     private val smsComposer: SmsComposerHandoff,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val zoneId: ZoneId = ZoneId.systemDefault(),
@@ -60,7 +62,7 @@ class SosStateHolder(
             return
         }
         val body = SosMessageFormatter.formatTest()
-        handoffToComposer(
+        dispatchOrFallback(
             recipient = contact.phoneNumber,
             kind = MessageKind.TEST,
             body = body,
@@ -93,7 +95,6 @@ class SosStateHolder(
             _uiState.update { it.copy(contactError = "Save a valid primary SOS number first.") }
             return
         }
-        // Single-use attempt guard: ignore repeated triggers while an attempt is active
         if (activeAttemptJob?.isActive == true) return
 
         val currentAttemptId = ++attemptId
@@ -118,7 +119,7 @@ class SosStateHolder(
             if (currentAttemptId != attemptId) return@launch
 
             val body = SosMessageFormatter.formatSos(resolution, zoneId)
-            handoffToComposer(
+            dispatchOrFallback(
                 recipient = contact.phoneNumber,
                 kind = MessageKind.SOS,
                 body = body,
@@ -139,28 +140,37 @@ class SosStateHolder(
         _uiState.update { it.copy(status = SosStatus.Idle) }
     }
 
-    private fun handoffToComposer(
+    private fun dispatchOrFallback(
         recipient: String,
         kind: MessageKind,
         body: String,
         resolution: LocationResolution?,
     ) {
-        val opened = smsComposer.openComposer(recipient, body)
-        if (opened) {
-            val prepared = PreparedSosMessage(
-                recipient = recipient,
-                kind = kind,
-                body = body,
-                locationResolution = resolution,
-                preparedAtMillis = clockMillis(),
-            )
+        val prepared = PreparedSosMessage(
+            recipient = recipient,
+            kind = kind,
+            body = body,
+            locationResolution = resolution,
+            preparedAtMillis = clockMillis(),
+        )
+
+        // Primary path: automatic SMS sending via SmsManager (no manual composer tap)
+        if (smsDispatcher.hasSendSmsPermission() && smsDispatcher.sendTextSms(recipient, body)) {
+            _uiState.update { it.copy(status = SosStatus.SmsSent(message = prepared)) }
+            return
+        }
+
+        // Fallback 1: default SMS composer when SEND_SMS is denied or unavailable
+        if (smsComposer.openComposer(recipient, body)) {
             _uiState.update {
                 it.copy(status = SosStatus.MessagePrepared(message = prepared, deliveryStatusUnknown = true))
             }
-        } else {
-            _uiState.update {
-                it.copy(status = SosStatus.ComposerUnavailable(recipient = recipient, body = body))
-            }
+            return
+        }
+
+        // Fallback 2: copyable message card
+        _uiState.update {
+            it.copy(status = SosStatus.ComposerUnavailable(recipient = recipient, body = body))
         }
     }
 

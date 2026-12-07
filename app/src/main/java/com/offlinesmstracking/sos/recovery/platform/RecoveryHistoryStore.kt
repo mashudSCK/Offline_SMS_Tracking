@@ -14,9 +14,7 @@ interface RecoveryHistoryLog {
 }
 
 /**
- * Stores strictly redacted local request diagnostics:
- * timestamp, requestId, accepted, stage, reason, replyDispatched.
- * Never persists full phone numbers, precise coordinates, or pairing secrets.
+ * Redacted local history log: never stores full phone numbers, precise coordinates, or PINs.
  */
 class RecoveryHistoryStore(
     private val prefs: SharedPreferences,
@@ -36,7 +34,6 @@ class RecoveryHistoryStore(
             array.put(
                 JSONObject().apply {
                     put("ts", item.timestampMillis)
-                    put("reqId", item.requestId ?: JSONObject.NULL)
                     put("accepted", item.accepted)
                     put("stage", item.stage.name)
                     put("reason", item.reason)
@@ -55,13 +52,11 @@ class RecoveryHistoryStore(
             buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
-                    val reqId = if (obj.isNull("reqId")) null else obj.optString("reqId").takeIf { it.isNotBlank() }
                     val stage = runCatching { HistoryStage.valueOf(obj.getString("stage")) }
                         .getOrDefault(HistoryStage.REJECTED)
                     add(
                         RecoveryHistoryEntry(
                             timestampMillis = obj.getLong("ts"),
-                            requestId = reqId,
                             accepted = obj.getBoolean("accepted"),
                             stage = stage,
                             reason = obj.getString("reason"),

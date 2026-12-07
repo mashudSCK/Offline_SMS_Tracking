@@ -15,12 +15,17 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
-object RecoveryReplyBus {
-    private val _incomingReplies = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val incomingReplies: SharedFlow<String> = _incomingReplies.asSharedFlow()
+data class IncomingRecoveryReply(
+    val senderNumber: String,
+    val rawBody: String,
+)
 
-    fun emitReply(rawBody: String) {
-        _incomingReplies.tryEmit(rawBody)
+object RecoveryReplyBus {
+    private val _incomingReplies = MutableSharedFlow<IncomingRecoveryReply>(extraBufferCapacity = 8)
+    val incomingReplies: SharedFlow<IncomingRecoveryReply> = _incomingReplies.asSharedFlow()
+
+    fun emitReply(senderNumber: String, rawBody: String) {
+        _incomingReplies.tryEmit(IncomingRecoveryReply(senderNumber, rawBody))
     }
 }
 
@@ -35,16 +40,15 @@ class RecoverySmsReceiver : BroadcastReceiver() {
         val fullBody = messages.joinToString(separator = "") { it.messageBody.orEmpty() }.trim()
 
         if (RecoveryProtocol.parseReply(fullBody) != null) {
-            RecoveryReplyBus.emitReply(fullBody)
+            RecoveryReplyBus.emitReply(sender, fullBody)
             return
         }
 
-        val parsedReq = RecoveryProtocol.parseRequest(fullBody) ?: return
+        if (RecoveryProtocol.parseLocateCommand(fullBody) == null) return
 
         RecoveryHistoryStore(context).append(
             RecoveryHistoryEntry(
                 timestampMillis = System.currentTimeMillis(),
-                requestId = parsedReq.requestId,
                 accepted = false,
                 stage = HistoryStage.SMS_RECEIVED,
                 reason = "EnqueuedWorker",

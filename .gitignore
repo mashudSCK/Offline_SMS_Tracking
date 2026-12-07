@@ -8,6 +8,11 @@ app/build/
 local.properties
 .gemini/
 
+# Signing keys & secrets
+*.jks
+*.keystore
+keystore.properties
+
 # IDE & OS
 .idea/
 *.iml
